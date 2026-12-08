@@ -422,10 +422,10 @@ class MiniMaxM2QKRMSNorm:
                 self._forward_impl = self._forward_fused
         elif _is_cpu and _is_amx_available:
             self._forward_impl = self._forward_cpu
-        elif not _is_cuda:
-            # rms_sumsq_serial / rms_apply_serial are CUDA-only (they assert
-            # `is_cuda`), so the default naive path crashes on XPU and other
-            # non-CUDA devices. Use the equivalent pure-PyTorch math instead.
+        elif _is_xpu:
+            # rms_sumsq_serial / rms_apply_serial assert `is_cuda` (True for CUDA
+            # and ROCm tensors), so the default naive path crashes on XPU. Use the
+            # equivalent pure-PyTorch math there; other devices are unchanged.
             self._forward_impl = self._forward_torch
 
     @lru_cache

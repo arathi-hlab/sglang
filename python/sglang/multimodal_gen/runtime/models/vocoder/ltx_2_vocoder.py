@@ -715,12 +715,12 @@ class LTX2Vocoder(ABC, nn.Module, LayerwiseOffloadableModuleMixin):
             # XPU autocast has the same limitation ("XPU Autocast only supports
             # dtypes of torch.bfloat16, torch.float16"): it disables itself and the
             # bf16 vocoder then gets fp32 input ("Input type (float) and bias type
-            # (c10::BFloat16) should be the same"). Only CUDA autocasts to fp32.
+            # (c10::BFloat16) should be the same"), so treat it like CPU.
             autocast_ctx = (
                 torch.autocast(
                     device_type=hidden_states.device.type, dtype=torch.float32
                 )
-                if hidden_states.device.type == "cuda"
+                if hidden_states.device.type not in ("cpu", "xpu")
                 else temporary_module_fp32_dtype(self)
             )
             with autocast_ctx:
