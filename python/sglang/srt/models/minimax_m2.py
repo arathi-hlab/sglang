@@ -422,6 +422,11 @@ class MiniMaxM2QKRMSNorm:
                 self._forward_impl = self._forward_fused
         elif _is_cpu and _is_amx_available:
             self._forward_impl = self._forward_cpu
+        elif not _is_cuda:
+            # rms_sumsq_serial / rms_apply_serial are CUDA-only (they assert
+            # `is_cuda`), so the default naive path crashes on XPU and other
+            # non-CUDA devices. Use the equivalent pure-PyTorch math instead.
+            self._forward_impl = self._forward_torch
 
     @lru_cache
     @staticmethod
@@ -472,6 +477,25 @@ class MiniMaxM2QKRMSNorm:
             self._world_size,
             self._eps,
         )
+
+    def _forward_torch(self, q: torch.Tensor, k: torch.Tensor):
+        # Same math as rms_sumsq_serial + rms_apply_serial: per-row sum of
+        # squares in fp32, one all-reduce for q and k together, then normalize
+        # over the full (unsharded) head dimension and apply the local weights.
+        q32, k32 = q.to(torch.float32), k.to(torch.float32)
+        num_tokens = q.shape[0]
+        sum_sq = torch.cat([q32.pow(2).sum(dim=-1), k32.pow(2).sum(dim=-1)])
+        if self._world_size > 1:
+            sum_sq = attn_tp_all_reduce(sum_sq)
+        q_inv_rms = torch.rsqrt(
+            sum_sq[:num_tokens] / (q.shape[-1] * self._world_size) + self._eps
+        ).unsqueeze(-1)
+        k_inv_rms = torch.rsqrt(
+            sum_sq[num_tokens:] / (k.shape[-1] * self._world_size) + self._eps
+        ).unsqueeze(-1)
+        q_out = (q32 * q_inv_rms * self._q_norm.weight.to(torch.float32)).to(q.dtype)
+        k_out = (k32 * k_inv_rms * self._k_norm.weight.to(torch.float32)).to(k.dtype)
+        return q_out, k_out
 
     def _forward_fused(self, q: torch.Tensor, k: torch.Tensor):
         fused_tp_qknorm(
