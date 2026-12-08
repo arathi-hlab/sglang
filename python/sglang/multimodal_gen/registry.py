@@ -26,6 +26,7 @@ from typing import (
 
 if TYPE_CHECKING:
     from sglang.multimodal_gen.runtime.server_args import Backend
+    from sglang.multimodal_gen.configs.task_type import ModelTaskType
 
 from sglang.multimodal_gen.configs.pipeline_configs.base import PipelineConfig
 from sglang.multimodal_gen.configs.pipeline_configs.flux3_action import (
