@@ -20,6 +20,8 @@ from array import array
 from dataclasses import dataclass
 from typing import Any, Iterable, List, Literal, Optional, Tuple, Union
 
+import types
+
 import torch
 import torch.nn.functional as F
 import torch.nn.utils.parametrize as P
@@ -47,8 +49,9 @@ from sglang.srt.model_executor.forward_batch_info import ForwardBatch
 from sglang.srt.model_loader.utils import set_default_torch_dtype
 from sglang.srt.model_loader.weight_utils import default_weight_loader
 from sglang.srt.models.idefics2 import Idefics2VisionTransformer
-from sglang.srt.models.minicpmv import MiniCPMBaseModel, Resampler2_5
+from sglang.srt.models.minicpmv import MiniCPMBaseModel, Resampler2_5, Resampler4_5
 from sglang.srt.models.qwen2 import Qwen2ForCausalLM
+from sglang.srt.models.qwen3 import Qwen3ForCausalLM
 from sglang.srt.multimodal.modality import MultimodalInputFormat
 from sglang.srt.utils import flatten_nested_list, get_device, logger
 
@@ -1374,6 +1377,13 @@ class MiniCPMO(MiniCPMBaseModel):
         quant_config: Optional[QuantizationConfig] = None,
         prefix: str = "",
     ) -> nn.Module:
+        # MiniCPM-o 4.5 moved to a Qwen3 LLM (q_norm/k_norm); 2.6 is Qwen2.
+        if self.version >= (4, 5):
+            llm = Qwen3ForCausalLM(config=config, quant_config=quant_config, prefix=prefix)
+            llm.get_input_embeddings = types.MethodType(
+                lambda self: self.model.get_input_embeddings(), llm
+            )
+            return llm
         return Qwen2ForCausalLM(config=config, quant_config=quant_config, prefix=prefix)
 
     def init_vision_module(
@@ -1405,8 +1415,9 @@ class MiniCPMO(MiniCPMBaseModel):
         prefix: str = "",
     ) -> nn.Module:
         with set_default_torch_dtype(torch.float16):
-            # The resampler in 2.6 remains consistent with the one in 2.5.
-            resampler = Resampler2_5(
+            # 2.6 keeps the 2.5 resampler; 4.5 shares MiniCPM-V 4.5's.
+            resampler_cls = Resampler4_5 if self.version >= (4, 5) else Resampler2_5
+            resampler = resampler_cls(
                 num_queries=self.config.query_num,
                 embed_dim=embed_dim,
                 num_heads=embed_dim // 128,
