@@ -16,11 +16,10 @@
 """Inference-only MiniCPM-o model compatible with HuggingFace weights."""
 
 import math
+import types
 from array import array
 from dataclasses import dataclass
 from typing import Any, Iterable, List, Literal, Optional, Tuple, Union
-
-import types
 
 import torch
 import torch.nn.functional as F
