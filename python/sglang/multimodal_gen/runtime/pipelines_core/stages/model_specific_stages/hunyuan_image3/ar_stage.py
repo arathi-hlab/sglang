@@ -593,12 +593,23 @@ class HunyuanImage3AR(PipelineStage):
     def _vae_encode_cond_image(self, vae_tensor, device):
         vae = self._vae
         vae_tensor = self._cond_vae_tensor_5d(vae_tensor).to(device)
-        with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=True):
-            latents = vae.encode(vae_tensor).latent_dist.sample()
-            if vae.shift_factor:
-                latents.sub_(vae.shift_factor)
-            if vae.scaling_factor:
-                latents.mul_(vae.scaling_factor)
+        # Only "transformer" is declared here, so --vae-cpu-offload leaves the VAE on CPU;
+        # borrow it onto the device for this encode and restore its placement after.
+        vae_home = next(vae.parameters()).device
+        if vae_home != device:
+            vae.to(device)
+        try:
+            with torch.autocast(
+                device_type=device.type, dtype=torch.float16, enabled=True
+            ):
+                latents = vae.encode(vae_tensor).latent_dist.sample()
+                if vae.shift_factor:
+                    latents.sub_(vae.shift_factor)
+                if vae.scaling_factor:
+                    latents.mul_(vae.scaling_factor)
+        finally:
+            if vae_home != device:
+                vae.to(vae_home)
 
         latents = latents.squeeze(2)
         t = torch.zeros((latents.shape[0],))
